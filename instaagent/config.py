@@ -64,6 +64,9 @@ class Config:
     # Notifications
     notifications_enabled: bool = True
 
+    # Output / clipboard
+    output_mode: str = "copy_and_save"   # "copy_and_save" | "copy_only" | "save_only"
+
     # Processing
     max_retries: int = 3
     download_timeout: int = 60
@@ -121,6 +124,11 @@ def load_config() -> Config:
     if "enabled" in notifications:
         cfg.notifications_enabled = bool(notifications["enabled"])
 
+    # --- output section ---
+    output = raw.get("output", {}) or {}
+    if "mode" in output:
+        cfg.output_mode = str(output["mode"])
+
     # --- processing section ---
     processing = raw.get("processing", {}) or {}
     if "max_retries" in processing:
@@ -163,6 +171,9 @@ def save_config(config: Config) -> None:
         },
         "notifications": {
             "enabled": config.notifications_enabled,
+        },
+        "output": {
+            "mode": config.output_mode,
         },
         "processing": {
             "max_retries": config.max_retries,

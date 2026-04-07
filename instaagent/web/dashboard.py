@@ -11,15 +11,28 @@ from flask import Flask, jsonify, render_template, request, redirect, url_for, R
 from instaagent.config import Config
 from instaagent.database import Database
 
-# Folder icon mapping (kept in one place so templates and Python share it)
-FOLDER_ICONS = {
+# Static fallback icons used before the DB is available
+_FALLBACK_ICONS = {
     'ai_tools': '🤖',
-    'wishlist': '🛒',
-    'quotes': '💬',
-    'food': '🍽️',
-    'travel': '✈️',
-    'custom': '📦',
+    'wishlist':  '🛒',
+    'quotes':    '💬',
+    'food':      '🍽️',
+    'travel':    '✈️',
+    'custom':    '📦',
 }
+
+
+def _build_folder_icons(db: "Database") -> dict:
+    """Build {slug: icon_emoji} from agent_definitions, falling back to static map."""
+    try:
+        defs = db.get_agent_definitions()
+        return {d["slug"]: d.get("icon_emoji", "📁") for d in defs}
+    except Exception:
+        return dict(_FALLBACK_ICONS)
+
+
+# Module-level alias kept for backward compat with templates that import it directly
+FOLDER_ICONS = _FALLBACK_ICONS
 
 
 def _get_db(app: Flask) -> Database:
@@ -48,8 +61,14 @@ def create_app(config: Config, db: Database) -> Flask:
 
     @app.context_processor
     def inject_globals():
-        """Make folder_icons available in all templates."""
-        return {'folder_icons': FOLDER_ICONS}
+        """Make folder_icons and agent_defs available in all templates."""
+        database = _get_db(app)
+        icons = _build_folder_icons(database)
+        try:
+            agent_defs = database.get_agent_definitions()
+        except Exception:
+            agent_defs = []
+        return {'folder_icons': icons, 'agent_defs': agent_defs}
 
     # ------------------------------------------------------------------
     # Page Routes
@@ -330,7 +349,7 @@ def create_app(config: Config, db: Database) -> Flask:
 
         for folder_name, folder_items in sorted(by_folder.items()):
             meta = folder_meta.get(folder_name, {})
-            icon = meta.get('icon') or FOLDER_ICONS.get(folder_name, '📁')
+            icon = meta.get('icon') or _FALLBACK_ICONS.get(folder_name, '📁')
             display = meta.get('display_name') or folder_name.replace('_', ' ').title()
 
             lines.append(f'## {icon} {display}')
@@ -367,6 +386,60 @@ def create_app(config: Config, db: Database) -> Flask:
                 'Content-Type': 'text/markdown; charset=utf-8',
             },
         )
+
+    # ------------------------------------------------------------------
+    # Agents page
+    # ------------------------------------------------------------------
+
+    @app.route('/agents')
+    def agents_page():
+        """Agent management page — list, rename, delete dynamic agents."""
+        database = _get_db(app)
+        agent_defs = database.get_agent_definitions()
+        stats = database.get_stats()
+        folders = database.get_folders()
+        return render_template(
+            'agents.html',
+            agent_defs=agent_defs,
+            stats=stats,
+            folders=folders,
+            search_query=None,
+            current_folder=None,
+        )
+
+    # ------------------------------------------------------------------
+    # Agent API endpoints
+    # ------------------------------------------------------------------
+
+    @app.route('/api/agents')
+    def api_agents():
+        """Return all agent definitions."""
+        database = _get_db(app)
+        return jsonify({'agents': database.get_agent_definitions()})
+
+    @app.route('/api/agents/<int:agent_id>', methods=['PUT', 'DELETE'])
+    def api_agent(agent_id):
+        """
+        PUT  /api/agents/<id>  — rename (body: {"name": "New Name"})
+        DELETE /api/agents/<id> — delete (non-builtins only)
+        """
+        database = _get_db(app)
+
+        if request.method == 'PUT':
+            data = request.get_json(silent=True) or {}
+            new_name = str(data.get('name') or '').strip()
+            if not new_name:
+                return jsonify({'success': False, 'error': 'name is required'}), 400
+            ok = database.update_agent_definition(agent_id, name=new_name)
+            if not ok:
+                return jsonify({'success': False, 'error': 'Agent not found or update failed'}), 404
+            return jsonify({'success': True})
+
+        elif request.method == 'DELETE':
+            ok = database.delete_agent_definition(agent_id)
+            if not ok:
+                return jsonify({'success': False, 'error': 'Agent not found or is a builtin'}), 400
+            return jsonify({'success': True})
 
     # ------------------------------------------------------------------
     # Error Handlers

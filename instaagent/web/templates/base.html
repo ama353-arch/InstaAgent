@@ -87,6 +87,19 @@
             </div>
         </nav>
 
+        <!-- Agents link -->
+        <div class="p-3 border-t border-gray-200">
+            <a href="/agents"
+               class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors
+                      text-gray-600 hover:bg-gray-100">
+                <span>⚙️</span>
+                <span>Manage Agents</span>
+                {% if agent_defs %}
+                <span class="ml-auto text-xs text-gray-400">{{ agent_defs | length }}</span>
+                {% endif %}
+            </a>
+        </div>
+
         <!-- Sidebar Footer -->
         <div class="p-3 border-t border-gray-200 space-y-2">
             <div class="text-xs text-gray-500 space-y-1">

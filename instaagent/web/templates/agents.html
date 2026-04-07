@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+
+{% block title %}Agents — InstaAgent{% endblock %}
+
+{% block content %}
+<div class="p-6 max-w-4xl mx-auto">
+
+    <div class="mb-6 flex items-center justify-between">
+        <div>
+            <h2 class="text-2xl font-bold text-gray-900">Agents</h2>
+            <p class="text-sm text-gray-500 mt-1">
+                Manage content agents. Built-in agents cannot be deleted.
+                Dynamic agents are created automatically when new content types are detected.
+            </p>
+        </div>
+        <a href="/" class="text-sm text-gray-500 hover:text-gray-700 flex items-center gap-1">
+            ← Dashboard
+        </a>
+    </div>
+
+    <div class="space-y-3" id="agents-list">
+    {% for agent in agent_defs %}
+    <div class="bg-white border border-gray-200 rounded-xl p-4 flex items-center gap-4 shadow-sm"
+         id="agent-row-{{ agent.id }}">
+
+        <!-- Icon -->
+        <div class="w-12 h-12 rounded-xl flex items-center justify-center text-2xl
+                    bg-gradient-to-br from-violet-100 to-blue-100 flex-shrink-0">
+            {{ agent.icon_emoji }}
+        </div>
+
+        <!-- Name + description -->
+        <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2">
+                <span class="font-semibold text-gray-900 agent-name" id="name-{{ agent.id }}">
+                    {{ agent.name }}
+                </span>
+                {% if agent.is_builtin %}
+                <span class="text-xs px-2 py-0.5 bg-violet-100 text-violet-700 rounded-full font-medium">
+                    built-in
+                </span>
+                {% else %}
+                <span class="text-xs px-2 py-0.5 bg-blue-100 text-blue-700 rounded-full font-medium">
+                    dynamic
+                </span>
+                {% endif %}
+                <span class="text-xs text-gray-400 ml-1">
+                    {{ agent.item_count }} item{{ 's' if agent.item_count != 1 else '' }}
+                </span>
+            </div>
+            <p class="text-sm text-gray-500 mt-0.5 truncate">{{ agent.description }}</p>
+            <p class="text-xs text-gray-400 mt-0.5 font-mono">slug: {{ agent.slug }}</p>
+        </div>
+
+        <!-- Actions -->
+        <div class="flex items-center gap-2 flex-shrink-0">
+            <!-- Rename button (all agents) -->
+            <button
+                onclick="startRename({{ agent.id }}, '{{ agent.name | replace("'", "\\'") }}')"
+                class="text-xs px-3 py-1.5 border border-gray-200 rounded-lg text-gray-600
+                       hover:bg-gray-50 transition-colors font-medium">
+                Rename
+            </button>
+
+            <!-- Delete button (dynamic agents only) -->
+            {% if not agent.is_builtin %}
+            <button
+                onclick="deleteAgent({{ agent.id }}, '{{ agent.name | replace("'", "\\'") }}')"
+                class="text-xs px-3 py-1.5 border border-red-200 rounded-lg text-red-600
+                       hover:bg-red-50 transition-colors font-medium">
+                Delete
+            </button>
+            {% endif %}
+        </div>
+    </div>
+    {% else %}
+    <div class="text-center text-gray-400 py-12">No agents yet.</div>
+    {% endfor %}
+    </div>
+
+</div>
+
+<!-- Rename dialog (simple inline edit) -->
+<div id="rename-modal" class="hidden fixed inset-0 bg-black bg-opacity-30 flex items-center justify-center z-50">
+    <div class="bg-white rounded-xl shadow-xl p-6 w-96">
+        <h3 class="font-semibold text-gray-900 mb-3">Rename Agent</h3>
+        <input
+            id="rename-input"
+            type="text"
+            class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm
+                   focus:outline-none focus:ring-2 focus:ring-violet-500"
+            placeholder="New name…">
+        <div class="flex gap-2 mt-4">
+            <button
+                onclick="submitRename()"
+                class="flex-1 bg-violet-600 text-white text-sm py-2 rounded-lg font-medium
+                       hover:bg-violet-700 transition-colors">
+                Save
+            </button>
+            <button
+                onclick="closeRenameModal()"
+                class="flex-1 border border-gray-200 text-sm py-2 rounded-lg text-gray-600
+                       hover:bg-gray-50 transition-colors">
+                Cancel
+            </button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+var _renameAgentId = null;
+
+function startRename(agentId, currentName) {
+    _renameAgentId = agentId;
+    document.getElementById('rename-input').value = currentName;
+    document.getElementById('rename-modal').classList.remove('hidden');
+    document.getElementById('rename-input').focus();
+}
+
+function closeRenameModal() {
+    document.getElementById('rename-modal').classList.add('hidden');
+    _renameAgentId = null;
+}
+
+function submitRename() {
+    if (!_renameAgentId) return;
+    var newName = document.getElementById('rename-input').value.trim();
+    if (!newName) return;
+
+    fetch('/api/agents/' + _renameAgentId, {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name: newName}),
+    })
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+        if (data.success) {
+            var el = document.getElementById('name-' + _renameAgentId);
+            if (el) el.textContent = newName;
+            showToast('Agent renamed to "' + newName + '"', 'success');
+        } else {
+            showToast(data.error || 'Rename failed', 'error');
+        }
+        closeRenameModal();
+    })
+    .catch(function() {
+        showToast('Request failed', 'error');
+        closeRenameModal();
+    });
+}
+
+function deleteAgent(agentId, agentName) {
+    if (!confirm('Delete agent "' + agentName + '"?\nItems already saved to this agent will remain.')) return;
+
+    fetch('/api/agents/' + agentId, {method: 'DELETE'})
+    .then(function(r) { return r.json(); })
+    .then(function(data) {
+        if (data.success) {
+            var row = document.getElementById('agent-row-' + agentId);
+            if (row) row.remove();
+            showToast('Agent deleted', 'success');
+        } else {
+            showToast(data.error || 'Delete failed', 'error');
+        }
+    })
+    .catch(function() { showToast('Request failed', 'error'); });
+}
+
+// Close modal on backdrop click
+document.getElementById('rename-modal').addEventListener('click', function(e) {
+    if (e.target === this) closeRenameModal();
+});
+
+// Submit on Enter
+document.getElementById('rename-input').addEventListener('keydown', function(e) {
+    if (e.key === 'Enter') submitRename();
+    if (e.key === 'Escape') closeRenameModal();
+});
+</script>
+{% endblock %}

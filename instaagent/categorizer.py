@@ -1,9 +1,10 @@
 """
-Categorizer: determines which smart folder content belongs in.
+Categorizer — DEPRECATED as of v0.2.
 
-Combines two signals:
-1. AI category_hint from ProcessedData (weight: 0.6)
-2. Keyword matching on combined text (weight: 0.4)
+All content routing is now handled by AgentFactory (instaagent/agent_factory.py),
+which replaced the static keyword+hint approach with a fully dynamic Claude-powered
+system.  This module is kept as a reference and for any code that still imports
+it directly, but it is no longer called from the main pipeline.
 """
 
 from typing import Tuple

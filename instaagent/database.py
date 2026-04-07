@@ -56,6 +56,19 @@ CREATE TABLE IF NOT EXISTS patterns (
     hit_count INTEGER DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE TABLE IF NOT EXISTS agent_definitions (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT NOT NULL,
+    slug        TEXT UNIQUE NOT NULL,
+    icon_emoji  TEXT DEFAULT '📁',
+    description TEXT NOT NULL DEFAULT '',
+    extraction_schema  TEXT DEFAULT '{}',
+    output_template    TEXT DEFAULT '',
+    is_builtin  INTEGER DEFAULT 0,
+    created_at  TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    item_count  INTEGER DEFAULT 0
+);
 """
 
 _DEFAULT_FOLDERS = [
@@ -526,3 +539,103 @@ class Database:
         """Ensure all built-in folders exist in the database."""
         for name, display_name, description, icon in _DEFAULT_FOLDERS:
             self.ensure_folder(name, display_name, description, icon)
+
+    # ------------------------------------------------------------------
+    # Agent definition operations
+    # ------------------------------------------------------------------
+
+    def get_agent_definitions(self) -> list:
+        """Return all agent definitions ordered by is_builtin desc, then name."""
+        conn = self._get_conn()
+        rows = conn.execute(
+            "SELECT * FROM agent_definitions ORDER BY is_builtin DESC, name ASC"
+        ).fetchall()
+        result = []
+        for row in rows:
+            d = _row_to_dict(row)
+            d["extraction_schema"] = _parse_json_field(d.get("extraction_schema"), {})
+            result.append(d)
+        return result
+
+    def get_agent_definition_by_slug(self, slug: str) -> Optional[dict]:
+        """Return a single agent definition by slug, or None."""
+        conn = self._get_conn()
+        row = conn.execute(
+            "SELECT * FROM agent_definitions WHERE slug = ?", (slug,)
+        ).fetchone()
+        if row is None:
+            return None
+        d = _row_to_dict(row)
+        d["extraction_schema"] = _parse_json_field(d.get("extraction_schema"), {})
+        return d
+
+    def upsert_agent_definition(
+        self,
+        slug: str,
+        name: str,
+        icon_emoji: str = "📁",
+        description: str = "",
+        extraction_schema: Any = None,
+        output_template: str = "",
+        is_builtin: int = 0,
+    ) -> int:
+        """Insert or update an agent definition. Returns the row id."""
+        schema_str = _serialize(extraction_schema or {})
+        conn = self._get_conn()
+        cur = conn.execute(
+            """
+            INSERT INTO agent_definitions
+                (slug, name, icon_emoji, description, extraction_schema, output_template, is_builtin)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(slug) DO UPDATE SET
+                name              = excluded.name,
+                icon_emoji        = excluded.icon_emoji,
+                description       = excluded.description,
+                extraction_schema = excluded.extraction_schema,
+                output_template   = excluded.output_template,
+                is_builtin        = excluded.is_builtin
+            """,
+            (slug, name, icon_emoji, description, schema_str, output_template, is_builtin),
+        )
+        conn.commit()
+        # Fetch id (INSERT returns lastrowid; UPDATE doesn't — look it up)
+        if cur.lastrowid:
+            return cur.lastrowid
+        row = conn.execute(
+            "SELECT id FROM agent_definitions WHERE slug = ?", (slug,)
+        ).fetchone()
+        return row["id"] if row else -1
+
+    def update_agent_definition(self, agent_id: int, **kwargs) -> bool:
+        """Update agent definition fields. Returns True if a row was modified."""
+        if not kwargs:
+            return False
+        serialized = {k: _serialize(v) for k, v in kwargs.items()}
+        set_clause = ", ".join(f"{col} = ?" for col in serialized)
+        values = list(serialized.values()) + [agent_id]
+        conn = self._get_conn()
+        cur = conn.execute(
+            f"UPDATE agent_definitions SET {set_clause} WHERE id = ?",
+            values,
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+    def delete_agent_definition(self, agent_id: int) -> bool:
+        """Delete an agent definition (only non-builtins). Returns True if deleted."""
+        conn = self._get_conn()
+        cur = conn.execute(
+            "DELETE FROM agent_definitions WHERE id = ? AND is_builtin = 0",
+            (agent_id,),
+        )
+        conn.commit()
+        return cur.rowcount > 0
+
+    def increment_agent_item_count(self, slug: str) -> None:
+        """Increment item_count for the given agent slug."""
+        conn = self._get_conn()
+        conn.execute(
+            "UPDATE agent_definitions SET item_count = item_count + 1 WHERE slug = ?",
+            (slug,),
+        )
+        conn.commit()

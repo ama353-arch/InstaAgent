@@ -8,37 +8,21 @@ import sys
 import threading
 import time
 import webbrowser
-from datetime import datetime
 from typing import Optional
 
 import rumps
 from rich.console import Console
 
-from instaagent.config import Config, load_config
+from instaagent.config import Config, load_config, save_config
 from instaagent.database import Database
 
 console = Console()
 
-# ---------------------------------------------------------------------------
-# Folder metadata: canonical set shared across the module
-# ---------------------------------------------------------------------------
-
-_FOLDERS: dict[str, tuple[str, str]] = {
-    "ai_tools": ("🤖", "AI Tools"),
-    "wishlist":  ("🛒", "Wishlist"),
-    "quotes":    ("💬", "Quotes"),
-    "food":      ("🍽️", "Food"),
-    "travel":    ("✈️", "Travel"),
-    "custom":    ("📦", "Custom"),
-}
-
-_FOLDER_BY_NUMBER = {
-    "1": "ai_tools",
-    "2": "wishlist",
-    "3": "quotes",
-    "4": "food",
-    "5": "travel",
-    "6": "custom",
+# Output mode display labels
+_OUTPUT_MODE_LABELS = {
+    "copy_and_save": "Copy + Save",
+    "copy_only":     "Copy Only",
+    "save_only":     "Save Only",
 }
 
 
@@ -55,7 +39,6 @@ class ProcessingThread(threading.Thread):
         self.app = app
 
     def run(self) -> None:
-        """Create a fresh event loop and run the async pipeline to completion."""
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
         try:
@@ -88,8 +71,11 @@ class InstaAgentApp(rumps.App):
        AI: Anthropic ✓ / AI: OpenAI
        Auto-install AI Tools: OFF / ON
        ──────
-       Web Dashboard: Running ✓ (:5757) / Starting… / Error
+       Output Mode  (submenu: Copy + Save ✓ / Copy Only / Save Only)
+       ──────
+       Web Dashboard: Running ✓ (:5757)
     ─────────────────
+    📋  Recent Clips  (submenu, last 10 processed)
     🕐  Recent Items  (submenu, last 5)
     ─────────────────
     ❓  About
@@ -97,15 +83,11 @@ class InstaAgentApp(rumps.App):
     """
 
     # ------------------------------------------------------------------
-    # Construction / setup
+    # Construction
     # ------------------------------------------------------------------
 
     def __init__(self) -> None:
-        super().__init__(
-            name="InstaAgent",
-            title="🤖",
-            quit_button=None,   # custom Quit entry so we control placement
-        )
+        super().__init__(name="InstaAgent", title="🤖", quit_button=None)
         self.config: Config = load_config()
         self.db: Database = Database(self.config.db_path)
 
@@ -113,46 +95,43 @@ class InstaAgentApp(rumps.App):
         self._dashboard_thread: Optional[threading.Thread] = None
         self._dashboard_running: bool = False
 
-        # Built during _setup_menu; declared here for type-checker clarity
-        self._anthropic_item: rumps.MenuItem = None   # type: ignore[assignment]
-        self._openai_item: rumps.MenuItem = None       # type: ignore[assignment]
-        self._auto_install_item: rumps.MenuItem = None # type: ignore[assignment]
-        self._dashboard_status_item: rumps.MenuItem = None  # type: ignore[assignment]
-        self._recent_menu: rumps.MenuItem = None       # type: ignore[assignment]
-        self._stats_total_item: rumps.MenuItem = None  # type: ignore[assignment]
+        # Recent clips: list of (label, clipboard_text) for re-copy
+        self._recent_clips: list[tuple[str, str]] = []
+
+        # Declared here for type-checker; populated in _setup_menu
+        self._anthropic_item: rumps.MenuItem = None       # type: ignore
+        self._openai_item: rumps.MenuItem = None           # type: ignore
+        self._auto_install_item: rumps.MenuItem = None     # type: ignore
+        self._dashboard_status_item: rumps.MenuItem = None # type: ignore
+        self._recent_menu: rumps.MenuItem = None           # type: ignore
+        self._recent_clips_menu: rumps.MenuItem = None     # type: ignore
+        self._stats_total_item: rumps.MenuItem = None      # type: ignore
+        self._output_mode_items: dict[str, rumps.MenuItem] = {}
 
         self._setup_menu()
         self._start_dashboard()
         self._update_recent_items()
 
+    # ------------------------------------------------------------------
+    # Menu setup
+    # ------------------------------------------------------------------
+
     def _setup_menu(self) -> None:
-        """Build the full menu structure and bind it to self.menu."""
+        paste_item = rumps.MenuItem("📋 Paste Instagram URL", callback=self.paste_url)
+        dashboard_item = rumps.MenuItem("📊 Open Dashboard", callback=self.open_dashboard)
 
-        # --- Top action ---
-        paste_item = rumps.MenuItem(
-            "📋 Paste Instagram URL", callback=self.paste_url
-        )
-
-        # --- Dashboard ---
-        dashboard_item = rumps.MenuItem(
-            "📊 Open Dashboard", callback=self.open_dashboard
-        )
-
-        # --- Stats submenu ---
+        # Stats submenu
         stats_menu = rumps.MenuItem("📈 Stats")
         stats = self._safe_get_stats()
-        self._stats_total_item = rumps.MenuItem(
-            f"Total saved: {stats.get('total', 0)}"
-        )
-        by_folder = stats.get("by_folder", {})
-        folder_breakdown_items = self._build_folder_breakdown_items(by_folder)
+        self._stats_total_item = rumps.MenuItem(f"Total saved: {stats.get('total', 0)}")
+        folder_items = self._build_folder_breakdown_items(stats.get("by_folder", {}))
         stats_menu.update(
             [self._stats_total_item, None]
-            + folder_breakdown_items
+            + folder_items
             + [None, rumps.MenuItem("Refresh stats", callback=self.refresh_stats)]
         )
 
-        # --- Settings submenu ---
+        # Settings submenu
         settings_menu = rumps.MenuItem("⚙️ Settings")
 
         provider = self.config.ai_provider
@@ -169,27 +148,38 @@ class InstaAgentApp(rumps.App):
             f"Auto-install AI Tools: {auto_status}",
             callback=self.toggle_auto_install,
         )
-        self._dashboard_status_item = rumps.MenuItem(
-            "Web Dashboard: Starting…"
-        )
 
-        settings_menu.update(
-            [
-                self._anthropic_item,
-                self._openai_item,
-                None,
-                self._auto_install_item,
-                None,
-                self._dashboard_status_item,
-            ]
-        )
+        # Output mode submenu
+        output_mode_menu = rumps.MenuItem("Output Mode")
+        current_mode = self.config.output_mode
+        for mode_key, mode_label in _OUTPUT_MODE_LABELS.items():
+            label = f"{mode_label}{'  ✓' if mode_key == current_mode else ''}"
+            item = rumps.MenuItem(label, callback=self._make_output_mode_callback(mode_key))
+            self._output_mode_items[mode_key] = item
+        output_mode_menu.update(list(self._output_mode_items.values()))
 
-        # --- Recent items submenu (populated later) ---
+        self._dashboard_status_item = rumps.MenuItem("Web Dashboard: Starting…")
+
+        settings_menu.update([
+            self._anthropic_item,
+            self._openai_item,
+            None,
+            self._auto_install_item,
+            None,
+            output_mode_menu,
+            None,
+            self._dashboard_status_item,
+        ])
+
+        # Recent Clips submenu
+        self._recent_clips_menu = rumps.MenuItem("📋 Recent Clips")
+        self._recent_clips_menu.update([rumps.MenuItem("No clips yet")])
+
+        # Recent Items submenu
         self._recent_menu = rumps.MenuItem("🕐 Recent Items")
 
-        # --- About / Quit ---
         about_item = rumps.MenuItem("❓ About", callback=self.show_about)
-        quit_item = rumps.MenuItem("🚪 Quit", callback=rumps.quit_application)
+        quit_item  = rumps.MenuItem("🚪 Quit",  callback=rumps.quit_application)
 
         self.menu = [
             paste_item,
@@ -199,6 +189,7 @@ class InstaAgentApp(rumps.App):
             None,
             settings_menu,
             None,
+            self._recent_clips_menu,
             self._recent_menu,
             None,
             about_item,
@@ -210,70 +201,90 @@ class InstaAgentApp(rumps.App):
     # ------------------------------------------------------------------
 
     def _start_dashboard(self) -> None:
-        """Start the Flask dashboard in a background daemon thread."""
-
         def _run() -> None:
             try:
                 from instaagent.web.dashboard import run_dashboard  # noqa: PLC0415
-
                 self._dashboard_running = True
                 self._dashboard_status_item.title = (
                     f"Web Dashboard: Running ✓  (:{self.config.web_port})"
                 )
-                run_dashboard(self.config, self.db)   # blocking
+                run_dashboard(self.config, self.db)
             except Exception as exc:
                 self._dashboard_running = False
                 self._dashboard_status_item.title = "Web Dashboard: Error ✗"
                 console.print(f"[red]Dashboard error: {exc}[/red]")
 
-        self._dashboard_thread = threading.Thread(
-            target=_run, daemon=True, name="dashboard"
-        )
+        self._dashboard_thread = threading.Thread(target=_run, daemon=True, name="dashboard")
         self._dashboard_thread.start()
 
     # ------------------------------------------------------------------
-    # Recent-items submenu
+    # Recent items + clips submenus
     # ------------------------------------------------------------------
 
     def _update_recent_items(self) -> None:
-        """Rebuild the Recent Items submenu with the five most recently saved items."""
         try:
             stats = self._safe_get_stats()
             recent = stats.get("recent", [])
-
             items: list[rumps.MenuItem] = []
             if recent:
                 for item in recent[:5]:
                     raw_title = item.get("title") or "Untitled"
-                    title = raw_title[:42]
-                    if len(raw_title) > 42:
-                        title += "…"
-
-                    folder = item.get("folder", "custom")
-                    icon = _FOLDERS.get(folder, ("📦", ""))[0]
+                    title = (raw_title[:42] + "…") if len(raw_title) > 42 else raw_title
+                    icon = self._agent_icon_for_folder(item.get("folder", "custom"))
                     label = f"{icon} {title}"
-                    item_id = item.get("id")
-
                     items.append(
-                        rumps.MenuItem(label, callback=self._make_item_callback(item_id))
+                        rumps.MenuItem(label, callback=self._make_item_callback(item.get("id")))
                     )
             else:
                 items.append(rumps.MenuItem("No items yet"))
-
             self._recent_menu.update(items)
-
         except Exception as exc:
             console.print(f"[yellow]Could not update recent items: {exc}[/yellow]")
 
-    def _make_item_callback(self, item_id: Optional[int]):
-        """Return a closure that opens the dashboard detail page for *item_id*."""
-        def _cb(sender: rumps.MenuItem) -> None:
-            url = (
-                f"http://{self.config.web_host}:{self.config.web_port}"
-                f"/item/{item_id}"
+    def _update_recent_clips_menu(self) -> None:
+        """Rebuild the Recent Clips submenu from self._recent_clips (last 10)."""
+        if not self._recent_clips:
+            self._recent_clips_menu.update([rumps.MenuItem("No clips yet")])
+            return
+        items = []
+        for label, clip_text in self._recent_clips[:10]:
+            items.append(
+                rumps.MenuItem(label, callback=self._make_recopy_callback(clip_text))
             )
-            webbrowser.open(url)
+        self._recent_clips_menu.update(items)
 
+    def _push_recent_clip(self, label: str, text: str) -> None:
+        """Add a clip to the front of self._recent_clips, cap at 10."""
+        self._recent_clips.insert(0, (label, text))
+        self._recent_clips = self._recent_clips[:10]
+        self._update_recent_clips_menu()
+
+    def _make_item_callback(self, item_id: Optional[int]):
+        def _cb(sender: rumps.MenuItem) -> None:
+            url = f"http://{self.config.web_host}:{self.config.web_port}/item/{item_id}"
+            webbrowser.open(url)
+        return _cb
+
+    def _make_recopy_callback(self, clip_text: str):
+        def _cb(sender: rumps.MenuItem) -> None:
+            from instaagent.clipboard_output import copy_to_clipboard  # noqa: PLC0415
+            if copy_to_clipboard(clip_text):
+                if self.config.notifications_enabled:
+                    rumps.notification(
+                        "InstaAgent", "Re-copied",
+                        clip_text[:80].replace("\n", " "),
+                        sound=False,
+                    )
+        return _cb
+
+    def _make_output_mode_callback(self, mode_key: str):
+        def _cb(sender: rumps.MenuItem) -> None:
+            self.config.output_mode = mode_key
+            save_config(self.config)
+            for key, item in self._output_mode_items.items():
+                label = _OUTPUT_MODE_LABELS[key]
+                item.title = f"{label}{'  ✓' if key == mode_key else ''}"
+            console.print(f"[green]Output mode: {mode_key}[/green]")
         return _cb
 
     # ------------------------------------------------------------------
@@ -281,7 +292,6 @@ class InstaAgentApp(rumps.App):
     # ------------------------------------------------------------------
 
     def _safe_get_stats(self) -> dict:
-        """Return db stats, or a safe empty dict on any error."""
         try:
             return self.db.get_stats()
         except Exception as exc:
@@ -289,20 +299,33 @@ class InstaAgentApp(rumps.App):
             return {"total": 0, "by_folder": {}, "recent": [], "total_tags": 0}
 
     def _build_folder_breakdown_items(self, by_folder: dict) -> list:
-        """Build one MenuItem per folder, showing its item count."""
         items = []
-        for folder_name, (icon, display) in _FOLDERS.items():
-            count = by_folder.get(folder_name, 0)
-            items.append(rumps.MenuItem(f"  {icon} {display}: {count}"))
+        try:
+            for agent_def in self.db.get_agent_definitions():
+                slug  = agent_def["name"]
+                icon  = agent_def.get("icon_emoji", "📁")
+                count = by_folder.get(agent_def["slug"], 0)
+                items.append(rumps.MenuItem(f"  {icon} {slug}: {count}"))
+        except Exception:
+            pass
         return items
 
     def _refresh_stats_submenu(self) -> None:
-        """Update the total-saved label in the Stats submenu."""
         try:
             stats = self._safe_get_stats()
             self._stats_total_item.title = f"Total saved: {stats.get('total', 0)}"
         except Exception:
             pass
+
+    def _agent_icon_for_folder(self, slug: str) -> str:
+        """Return the emoji icon for a folder slug from agent_definitions."""
+        try:
+            agent_def = self.db.get_agent_definition_by_slug(slug)
+            if agent_def:
+                return agent_def.get("icon_emoji", "📁")
+        except Exception:
+            pass
+        return "📁"
 
     # ------------------------------------------------------------------
     # URL paste & processing pipeline
@@ -310,16 +333,11 @@ class InstaAgentApp(rumps.App):
 
     @rumps.clicked("📋 Paste Instagram URL")
     def paste_url(self, sender: rumps.MenuItem) -> None:
-        """Show the URL input dialog and kick off background processing."""
         if self._processing:
-            rumps.alert(
-                title="Already Processing",
-                message="Please wait for the current item to finish.",
-            )
+            rumps.alert(title="Already Processing", message="Please wait for the current item to finish.")
             return
 
         clipboard = self._read_clipboard()
-
         window = rumps.Window(
             message="Enter an Instagram URL to process:",
             title="InstaAgent — Paste URL",
@@ -329,8 +347,7 @@ class InstaAgentApp(rumps.App):
             dimensions=(420, 28),
         )
         response = window.run()
-
-        if response.clicked != 1:   # cancelled or dismissed
+        if response.clicked != 1:
             return
 
         url = response.text.strip()
@@ -340,18 +357,12 @@ class InstaAgentApp(rumps.App):
         if not self._is_instagram_url(url):
             rumps.alert(
                 title="Invalid URL",
-                message=(
-                    f"'{url}' doesn't look like an Instagram URL.\n\n"
-                    "Please enter a URL containing instagram.com"
-                ),
+                message=f"'{url}' doesn't look like an Instagram URL.\nPlease enter a URL containing instagram.com",
             )
             return
 
         if self.db.item_exists(url):
-            rumps.alert(
-                title="Already Saved",
-                message="This Instagram post is already in your collection.",
-            )
+            rumps.alert(title="Already Saved", message="This Instagram post is already in your collection.")
             return
 
         self._processing = True
@@ -359,21 +370,24 @@ class InstaAgentApp(rumps.App):
 
     async def _process_url_async(self, url: str) -> None:
         """
-        Full async processing pipeline (runs in ProcessingThread's event loop).
+        Full async processing pipeline.
 
         Stages:
           1. Fetch      – download content metadata & media
           2. Process    – AI description / summary / tags
-          3. Categorize – assign folder + confidence score
+          3. Route      – AgentFactory finds the best agent
           4. Confirm    – ask user if confidence is low
           5. Persist    – write to database
-          6. Agent      – folder-specific enrichment
-          7. Notify     – macOS notification on success
+          6. Agent      – agent-specific enrichment via factory
+          7. Clipboard  – copy formatted output (if mode includes copy)
+          8. Notify     – macOS notification on success
         """
-        from instaagent.fetcher import fetch_instagram_content     # noqa: PLC0415
-        from instaagent.processor import process_content           # noqa: PLC0415
-        from instaagent.categorizer import categorize              # noqa: PLC0415
-        from instaagent.agents import get_agent                    # noqa: PLC0415
+        from instaagent.fetcher import fetch_instagram_content   # noqa: PLC0415
+        from instaagent.processor import process_content          # noqa: PLC0415
+        from instaagent.agent_factory import AgentFactory         # noqa: PLC0415
+        from instaagent.clipboard_output import (                 # noqa: PLC0415
+            format_for_clipboard, copy_to_clipboard, preview_text,
+        )
 
         start_ts = time.monotonic()
 
@@ -382,42 +396,31 @@ class InstaAgentApp(rumps.App):
             self.title = "⏳"
             console.print(f"[blue]Fetching: {url}[/blue]")
             content_data: dict = await fetch_instagram_content(url, self.config)
-
             if not isinstance(content_data, dict):
-                raise TypeError(
-                    f"fetch_instagram_content returned {type(content_data).__name__}, expected dict"
-                )
+                raise TypeError(f"fetch_instagram_content returned {type(content_data).__name__}")
 
             # ── 2. Process ──────────────────────────────────────────
             self.title = "🔍"
             console.print("[blue]Analyzing content…[/blue]")
             processed_data: dict = await process_content(content_data, self.config)
-
             if not isinstance(processed_data, dict):
-                raise TypeError(
-                    f"process_content returned {type(processed_data).__name__}, expected dict"
-                )
+                raise TypeError(f"process_content returned {type(processed_data).__name__}")
 
-            # ── 3. Categorize ───────────────────────────────────────
+            # ── 3. Route via factory ────────────────────────────────
             self.title = "🗂️"
-            folder, confidence = categorize(processed_data, content_data)
-            folder = str(folder).strip() or "custom"
-            confidence = float(confidence)
+            factory = AgentFactory(self.config, self.db)
+            agent_def, confidence = await factory.route(processed_data, content_data)
             console.print(
-                f"[blue]Categorized as: {folder}  ({confidence:.0%})[/blue]"
+                f"[blue]Routed to: {agent_def['slug']}  "
+                f"({confidence:.0%})[/blue]"
             )
 
-            # ── 4. Ask user when AI confidence is too low ───────────
+            # ── 4. Ask user when confidence is low ──────────────────
             threshold = self.config.category_confidence_threshold
             if confidence < threshold:
-                folder = self._ask_user_folder(processed_data, folder, confidence)
+                agent_def = self._ask_user_agent(agent_def, confidence, factory)
 
-            # Ensure the folder is one we know about; fall back to custom
-            if folder not in _FOLDERS:
-                console.print(
-                    f"[yellow]Unknown folder '{folder}', falling back to 'custom'[/yellow]"
-                )
-                folder = "custom"
+            folder = agent_def["slug"]
 
             # ── 5. Persist ──────────────────────────────────────────
             title = (
@@ -437,58 +440,72 @@ class InstaAgentApp(rumps.App):
                 thumbnail_path=content_data.get("thumbnail_path"),
             )
             self.db.log_processing(
-                item_id, "categorize", "ok",
+                item_id, "route", "ok",
                 message=f"{folder} @ {confidence:.2f}",
             )
 
-            # ── 6. Folder-specific agent ────────────────────────────
+            # ── 6. Agent processing via factory ─────────────────────
             self.title = "⚙️"
-            agent = get_agent(folder, self.config, self.db)
             try:
-                extracted_data: dict = await agent.process(
-                    item_id, content_data, processed_data
+                extracted_data: dict = await factory.process_with_agent(
+                    agent_def, item_id, content_data, processed_data
                 )
                 if extracted_data:
                     self.db.update_item(item_id, extracted_data=extracted_data)
                 self.db.log_processing(item_id, "agent", "ok")
             except Exception as agent_exc:
-                # Agent failure is non-fatal: log and continue
                 console.print(f"[yellow]Agent warning: {agent_exc}[/yellow]")
-                self.db.log_processing(
-                    item_id, "agent", "warning", message=str(agent_exc)
-                )
+                self.db.log_processing(item_id, "agent", "warning", message=str(agent_exc))
+                extracted_data = {}
 
-            # ── 7. Notify ───────────────────────────────────────────
+            # ── 7. Clipboard ────────────────────────────────────────
+            output_mode = self.config.output_mode
+            clip_text   = ""
+            if "copy" in output_mode:
+                item_row = self.db.get_item(item_id) or {}
+                clip_text = format_for_clipboard(agent_def, extracted_data or {}, item_row)
+                copied = copy_to_clipboard(clip_text)
+                if copied:
+                    console.print("[green]Copied to clipboard.[/green]")
+
+            # ── 8. Notify ───────────────────────────────────────────
             elapsed = time.monotonic() - start_ts
-            folder_display = _FOLDERS.get(folder, ("📦", folder.replace("_", " ").title()))[1]
+            agent_name = agent_def.get("name") or folder.replace("_", " ").title()
             short_title = str(processed_data.get("title") or "Item saved successfully")[:80]
-            console.print(
-                f"[green]Saved item #{item_id} → {folder}  "
-                f"({elapsed:.1f}s)[/green]"
-            )
+
+            console.print(f"[green]Saved item #{item_id} → {folder}  ({elapsed:.1f}s)[/green]")
 
             if self.config.notifications_enabled:
-                rumps.notification(
-                    title="InstaAgent ✅",
-                    subtitle=f"Saved to {folder_display}",
-                    message=short_title,
-                    sound=False,
-                )
+                if clip_text and "copy" in output_mode:
+                    preview = preview_text(clip_text)
+                    rumps.notification(
+                        title="InstaAgent ✅",
+                        subtitle="Copied to clipboard — paste anywhere",
+                        message=preview or short_title,
+                        sound=False,
+                    )
+                else:
+                    rumps.notification(
+                        title="InstaAgent ✅",
+                        subtitle=f"Saved to {agent_name}",
+                        message=short_title,
+                        sound=False,
+                    )
+
+            # Update recent clips
+            if clip_text:
+                clip_label = (short_title[:40] + "…") if len(short_title) > 40 else short_title
+                icon = agent_def.get("icon_emoji", "📁")
+                self._push_recent_clip(f"{icon} {clip_label}", clip_text)
 
             # Refresh UI
             self._update_recent_items()
             self._refresh_stats_submenu()
 
         except ValueError as exc:
-            # e.g. duplicate URL race condition (shouldn't normally happen)
             console.print(f"[yellow]Skipped: {exc}[/yellow]")
             if self.config.notifications_enabled:
-                rumps.notification(
-                    "InstaAgent",
-                    "Skipped",
-                    str(exc)[:120],
-                    sound=False,
-                )
+                rumps.notification("InstaAgent", "Skipped", str(exc)[:120], sound=False)
 
         except Exception as exc:
             console.print(f"[red]Error processing URL: {exc}[/red]")
@@ -499,75 +516,55 @@ class InstaAgentApp(rumps.App):
             self.title = "🤖"
 
     def _notify_error(self, exc: Exception) -> None:
-        """Fire an error notification appropriate to the exception type."""
         if not self.config.notifications_enabled:
             return
         msg = str(exc)
         low = msg.lower()
         if any(k in low for k in ("network", "connection", "timeout", "unreachable")):
-            rumps.notification(
-                "InstaAgent ❌", "Network Error",
-                "Could not connect. Check your internet connection.",
-                sound=False,
-            )
+            rumps.notification("InstaAgent ❌", "Network Error",
+                               "Could not connect. Check your internet connection.", sound=False)
         elif any(k in low for k in ("api key", "apikey", "unauthorized", "401", "403")):
-            rumps.notification(
-                "InstaAgent ❌", "API Key Error",
-                "Check your API key in ~/.instaagent/config.yaml",
-                sound=False,
-            )
+            rumps.notification("InstaAgent ❌", "API Key Error",
+                               "Check your API key in ~/.instaagent/config.yaml", sound=False)
         elif any(k in low for k in ("rate limit", "429", "quota")):
-            rumps.notification(
-                "InstaAgent ❌", "Rate Limit",
-                "API rate limit hit. Try again in a moment.",
-                sound=False,
-            )
+            rumps.notification("InstaAgent ❌", "Rate Limit",
+                               "API rate limit hit. Try again in a moment.", sound=False)
         elif any(k in low for k in ("private", "not found", "404", "login")):
-            rumps.notification(
-                "InstaAgent ❌", "Content Unavailable",
-                "This post may be private or no longer available.",
-                sound=False,
-            )
+            rumps.notification("InstaAgent ❌", "Content Unavailable",
+                               "This post may be private or no longer available.", sound=False)
         else:
-            rumps.notification(
-                "InstaAgent ❌", "Processing Error",
-                msg[:120],
-                sound=False,
-            )
+            rumps.notification("InstaAgent ❌", "Processing Error", msg[:120], sound=False)
 
-    def _ask_user_folder(
-        self, processed_data: dict, suggested_folder: str, confidence: float
-    ) -> str:
-        """
-        Show a dialog asking the user to confirm or override the folder when
-        the AI confidence score falls below the configured threshold.
+    def _ask_user_agent(
+        self,
+        suggested_def: dict,
+        confidence: float,
+        factory,
+    ) -> dict:
+        """Show a dialog letting the user pick an agent when confidence is low."""
+        agent_defs = factory.get_all_agents()
 
-        Accepts: a folder number ("1"–"6"), a folder slug ("ai_tools"), or
-        empty input (keeps the suggestion).
-        """
-        folder_lines = "\n".join(
-            f"  {num}: {_FOLDERS[slug][0]} {_FOLDERS[slug][1]}"
-            for num, slug in _FOLDER_BY_NUMBER.items()
-        )
-        summary = str(processed_data.get("summary") or "")[:200]
-        suggested_display = (
-            f"{_FOLDERS[suggested_folder][0]} {_FOLDERS[suggested_folder][1]}"
-            if suggested_folder in _FOLDERS
-            else suggested_folder
+        lines = []
+        for i, d in enumerate(agent_defs, start=1):
+            lines.append(f"  {i}: {d['icon_emoji']} {d['name']}")
+        folder_list = "\n".join(lines)
+
+        summary = str(suggested_def.get("description") or "")[:200]
+        suggested_label = (
+            f"{suggested_def.get('icon_emoji', '📁')} {suggested_def.get('name', suggested_def['slug'])}"
         )
 
         msg = (
             f"AI confidence is low ({confidence:.0%}).\n\n"
-            f"Suggested folder: {suggested_display}\n\n"
-            f"Summary:\n{summary}\n\n"
-            f"Enter a number to pick a different folder,\n"
+            f"Suggested: {suggested_label}\n\n"
+            f"Enter a number to pick a different agent,\n"
             f"or leave blank to accept the suggestion:\n\n"
-            f"{folder_lines}"
+            f"{folder_list}"
         )
 
         window = rumps.Window(
             message=msg,
-            title="InstaAgent — Choose Folder",
+            title="InstaAgent — Choose Agent",
             default_text="",
             ok="Save",
             cancel="Use Suggestion",
@@ -575,34 +572,27 @@ class InstaAgentApp(rumps.App):
         )
         response = window.run()
 
-        # Cancel button → accept AI suggestion
         if response.clicked != 1:
-            return suggested_folder
+            return suggested_def
 
         choice = response.text.strip()
         if not choice:
-            return suggested_folder
+            return suggested_def
 
-        # Accept numeric choice
-        if choice in _FOLDER_BY_NUMBER:
-            return _FOLDER_BY_NUMBER[choice]
+        # Numeric choice
+        if choice.isdigit():
+            idx = int(choice) - 1
+            if 0 <= idx < len(agent_defs):
+                return agent_defs[idx]
 
-        # Accept folder slug typed directly
-        if choice in _FOLDERS:
-            return choice
-
-        # Accept display name (case-insensitive)
+        # Slug or name typed directly
         choice_lower = choice.lower()
-        for slug, (_, display) in _FOLDERS.items():
-            if display.lower() == choice_lower:
-                return slug
+        for d in agent_defs:
+            if d["slug"] == choice_lower or d["name"].lower() == choice_lower:
+                return d
 
-        # Unknown input: keep the AI suggestion
-        console.print(
-            f"[yellow]Unrecognised folder choice '{choice}'; "
-            f"keeping '{suggested_folder}'[/yellow]"
-        )
-        return suggested_folder
+        console.print(f"[yellow]Unrecognised choice '{choice}'; keeping suggestion[/yellow]")
+        return suggested_def
 
     # ------------------------------------------------------------------
     # Menu callbacks
@@ -610,12 +600,9 @@ class InstaAgentApp(rumps.App):
 
     @rumps.clicked("📊 Open Dashboard")
     def open_dashboard(self, sender: rumps.MenuItem) -> None:
-        """Open the web dashboard in the system browser."""
-        url = f"http://{self.config.web_host}:{self.config.web_port}"
-        webbrowser.open(url)
+        webbrowser.open(f"http://{self.config.web_host}:{self.config.web_port}")
 
     def refresh_stats(self, sender: rumps.MenuItem) -> None:
-        """Refresh statistics and update the submenu."""
         self._update_recent_items()
         self._refresh_stats_submenu()
         stats = self._safe_get_stats()
@@ -628,9 +615,6 @@ class InstaAgentApp(rumps.App):
             )
 
     def switch_to_anthropic(self, sender: rumps.MenuItem) -> None:
-        """Set the AI provider to Anthropic and persist the change."""
-        from instaagent.config import save_config  # noqa: PLC0415
-
         self.config.ai_provider = "anthropic"
         save_config(self.config)
         self._anthropic_item.title = "AI: Anthropic  ✓"
@@ -638,9 +622,6 @@ class InstaAgentApp(rumps.App):
         console.print("[green]AI provider set to Anthropic[/green]")
 
     def switch_to_openai(self, sender: rumps.MenuItem) -> None:
-        """Set the AI provider to OpenAI and persist the change."""
-        from instaagent.config import save_config  # noqa: PLC0415
-
         self.config.ai_provider = "openai"
         save_config(self.config)
         self._anthropic_item.title = "AI: Anthropic"
@@ -648,33 +629,28 @@ class InstaAgentApp(rumps.App):
         console.print("[green]AI provider set to OpenAI[/green]")
 
     def toggle_auto_install(self, sender: rumps.MenuItem) -> None:
-        """Toggle the auto-install behaviour for AI-tool posts."""
-        from instaagent.config import save_config  # noqa: PLC0415
-
         self.config.ai_tools_auto_install = not self.config.ai_tools_auto_install
         save_config(self.config)
         status = "ON" if self.config.ai_tools_auto_install else "OFF"
         self._auto_install_item.title = f"Auto-install AI Tools: {status}"
-        console.print(f"[green]Auto-install AI Tools: {status}[/green]")
 
     def show_about(self, sender: rumps.MenuItem) -> None:
-        """Show the About dialog."""
-        stats = self._safe_get_stats()
-        total = stats.get("total", 0)
+        stats   = self._safe_get_stats()
+        total   = stats.get("total", 0)
         by_folder = stats.get("by_folder", {})
 
-        folder_lines = "\n".join(
-            f"  {_FOLDERS[slug][0]} {_FOLDERS[slug][1]}: {by_folder.get(slug, 0)}"
-            for slug in _FOLDERS
-        )
+        agent_lines = []
+        for d in self.db.get_agent_definitions():
+            count = by_folder.get(d["slug"], 0)
+            agent_lines.append(f"  {d['icon_emoji']} {d['name']}: {count}")
 
         rumps.alert(
             title="About InstaAgent",
             message=(
-                "InstaAgent  v0.1.0\n\n"
-                "Paste an Instagram URL → AI analysis → Smart folders\n\n"
+                "InstaAgent  v0.2.0\n\n"
+                "Paste an Instagram URL → AI analysis → Smart agents\n\n"
                 f"Items saved: {total}\n"
-                f"{folder_lines}\n\n"
+                + "\n".join(agent_lines) + "\n\n"
                 f"Web Dashboard: http://localhost:{self.config.web_port}\n"
                 "Config: ~/.instaagent/config.yaml\n\n"
                 "MIT License — Open Source"
@@ -687,28 +663,18 @@ class InstaAgentApp(rumps.App):
 
     @staticmethod
     def _read_clipboard() -> str:
-        """Return the current clipboard text, or empty string on any error."""
         try:
-            result = subprocess.run(
-                ["pbpaste"],
-                capture_output=True,
-                text=True,
-                timeout=2,
-            )
+            result = subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=2)
             return result.stdout.strip()
         except Exception:
             return ""
 
     @staticmethod
     def _is_instagram_url(url: str) -> bool:
-        """Return True if *url* looks like a valid Instagram post/reel/story URL."""
         url = url.lower()
         if "instagram.com" not in url:
             return False
-        # Must start with http(s):// or be a bare domain
-        if not (url.startswith("http://") or url.startswith("https://") or url.startswith("instagram.com")):
-            return False
-        return True
+        return url.startswith("http://") or url.startswith("https://") or url.startswith("instagram.com")
 
 
 # ---------------------------------------------------------------------------
@@ -716,9 +682,7 @@ class InstaAgentApp(rumps.App):
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    """Entry point registered in setup.py console_scripts."""
     console.print("[bold green]Starting InstaAgent…[/bold green]")
-
     try:
         app = InstaAgentApp()
         app.run()
