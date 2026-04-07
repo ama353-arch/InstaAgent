@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}InstaAgent{% endblock %}</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Inter font -->
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- Custom CSS -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script>
+    tailwind.config = {
+        theme: {
+            extend: {
+                colors: {
+                    primary: '#7C3AED',
+                    'primary-light': '#EDE9FE',
+                },
+                fontFamily: {
+                    sans: ['Inter', 'system-ui', 'sans-serif'],
+                }
+            }
+        }
+    }
+    </script>
+</head>
+<body class="h-full bg-gray-50 font-sans">
+<div class="flex h-full">
+
+    <!-- Sidebar -->
+    <aside class="w-64 bg-white border-r border-gray-200 flex flex-col h-screen sticky top-0 overflow-y-auto flex-shrink-0">
+
+        <!-- Logo / Brand -->
+        <div class="p-4 border-b border-gray-200">
+            <h1 class="text-xl font-bold text-gray-900 flex items-center gap-2">
+                <span>&#x1F916;</span>
+                <span>InstaAgent</span>
+            </h1>
+            <p class="text-xs text-gray-500 mt-1">Instagram Content Organizer</p>
+        </div>
+
+        <!-- Search -->
+        <div class="p-3 border-b border-gray-200">
+            <form action="/" method="get" id="search-form">
+                <input type="hidden" name="folder" value="{{ current_folder or '' }}">
+                <div class="relative">
+                    <span class="absolute left-2 top-2.5 text-gray-400 text-sm">&#x1F50D;</span>
+                    <input
+                        type="search"
+                        name="search"
+                        value="{{ search_query or '' }}"
+                        placeholder="Search..."
+                        class="w-full pl-7 pr-3 py-2 text-sm border border-gray-200 rounded-lg
+                               focus:outline-none focus:ring-2 focus:ring-primary focus:border-transparent
+                               bg-gray-50 placeholder-gray-400">
+                </div>
+            </form>
+        </div>
+
+        <!-- Navigation -->
+        <nav class="flex-1 p-3 overflow-y-auto">
+            <div class="space-y-0.5">
+                <a href="/"
+                   class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors
+                          {{ 'bg-primary-light text-primary' if not current_folder else 'text-gray-700 hover:bg-gray-100' }}">
+                    <span>&#x1F4CB;</span>
+                    <span>All Items</span>
+                    <span class="ml-auto text-xs {{ 'text-primary' if not current_folder else 'text-gray-400' }}">
+                        {{ stats.total or 0 }}
+                    </span>
+                </a>
+
+                {% for folder in folders %}
+                <a href="/?folder={{ folder.name }}"
+                   class="flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors
+                          {{ 'bg-primary-light text-primary' if current_folder == folder.name else 'text-gray-700 hover:bg-gray-100' }}">
+                    <span>{{ folder.icon }}</span>
+                    <span class="truncate">{{ folder.display_name }}</span>
+                    <span class="ml-auto text-xs flex-shrink-0
+                                 {{ 'text-primary' if current_folder == folder.name else 'text-gray-400' }}">
+                        {{ folder.item_count }}
+                    </span>
+                </a>
+                {% endfor %}
+            </div>
+        </nav>
+
+        <!-- Sidebar Footer -->
+        <div class="p-3 border-t border-gray-200 space-y-2">
+            <div class="text-xs text-gray-500 space-y-1">
+                <div class="flex justify-between">
+                    <span>Total saved</span>
+                    <span class="font-medium text-gray-700">{{ stats.total or 0 }}</span>
+                </div>
+                {% if stats.total_tags %}
+                <div class="flex justify-between">
+                    <span>Unique tags</span>
+                    <span class="font-medium text-gray-700">{{ stats.total_tags }}</span>
+                </div>
+                {% endif %}
+            </div>
+            <div class="flex gap-2">
+                <a href="/export{% if current_folder %}?folder={{ current_folder }}{% endif %}"
+                   class="flex-1 text-center text-xs py-1.5 px-2 bg-gray-100 hover:bg-gray-200
+                          rounded-md text-gray-600 transition-colors font-medium">
+                    &#x2193; CSV
+                </a>
+                <a href="/export/markdown{% if current_folder %}?folder={{ current_folder }}{% endif %}"
+                   class="flex-1 text-center text-xs py-1.5 px-2 bg-gray-100 hover:bg-gray-200
+                          rounded-md text-gray-600 transition-colors font-medium">
+                    &#x2193; MD
+                </a>
+            </div>
+        </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="flex-1 overflow-auto min-w-0">
+        {% block content %}{% endblock %}
+    </main>
+</div>
+
+<!-- Toast notification container -->
+<div id="toast-container" class="fixed bottom-4 right-4 z-50 space-y-2 pointer-events-none"></div>
+
+<script>
+function showToast(message, type) {
+    type = type || 'success';
+    var colors = {
+        success: 'bg-green-500',
+        error:   'bg-red-500',
+        info:    'bg-blue-500',
+        warning: 'bg-yellow-500'
+    };
+    var icons = { success: '\u2713', error: '\u2715', info: '\u2139', warning: '\u26A0' };
+
+    var toast = document.createElement('div');
+    toast.className = (colors[type] || colors.success) +
+        ' text-white px-4 py-3 rounded-lg shadow-lg text-sm font-medium' +
+        ' flex items-center gap-2 animate-fade-in max-w-sm pointer-events-auto';
+
+    var iconSpan = document.createElement('span');
+    iconSpan.className = 'text-base leading-none';
+    iconSpan.textContent = icons[type] || icons.success;
+
+    var msgSpan = document.createElement('span');
+    msgSpan.textContent = message;
+
+    toast.appendChild(iconSpan);
+    toast.appendChild(msgSpan);
+    document.getElementById('toast-container').appendChild(toast);
+
+    setTimeout(function() {
+        toast.style.opacity = '0';
+        toast.style.transition = 'opacity 0.3s';
+        setTimeout(function() { toast.remove(); }, 300);
+    }, 3000);
+}
+</script>
+
+{% block scripts %}{% endblock %}
+</body>
+</html>

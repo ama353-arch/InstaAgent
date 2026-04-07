@@ -1,0 +1,433 @@
+{% extends "base.html" %}
+{% block title %}{{ current_folder_name or 'All Items' }} — InstaAgent{% endblock %}
+
+{% block content %}
+<div class="p-6">
+
+    <!-- Page Header -->
+    <div class="flex items-center justify-between mb-6">
+        <div>
+            <h2 class="text-2xl font-bold text-gray-900">
+                {{ current_folder_icon or '&#x1F4CB;' }} {{ current_folder_name or 'All Items' }}
+            </h2>
+            <p class="text-sm text-gray-500 mt-1" id="item-count">Loading&hellip;</p>
+        </div>
+        <div class="flex items-center gap-3">
+            {% if search_query %}
+            <span class="text-sm text-gray-500 bg-gray-100 px-3 py-1.5 rounded-lg flex items-center gap-1.5">
+                <span>&#x1F50D;</span>
+                <span>&ldquo;{{ search_query }}&rdquo;</span>
+                <a href="/?{% if current_folder %}folder={{ current_folder }}{% endif %}"
+                   class="ml-1 text-gray-400 hover:text-gray-700 font-bold leading-none"
+                   title="Clear search">&times;</a>
+            </span>
+            {% endif %}
+            <div class="flex bg-gray-100 rounded-lg p-1">
+                <button onclick="setView('table')" id="btn-table"
+                    class="px-3 py-1.5 text-sm rounded-md transition-colors font-medium">
+                    &#x2630; Table
+                </button>
+                <button onclick="setView('card')" id="btn-card"
+                    class="px-3 py-1.5 text-sm rounded-md transition-colors font-medium">
+                    &#x229E; Cards
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Loading -->
+    <div id="loading" class="text-center py-12 text-gray-400">
+        <div class="inline-block w-6 h-6 border-2 border-primary border-t-transparent rounded-full animate-spin"></div>
+        <p class="mt-2 text-sm">Loading items&hellip;</p>
+    </div>
+
+    <!-- Empty -->
+    <div id="empty-state" class="hidden text-center py-16">
+        <div class="text-6xl mb-4">&#x1F4ED;</div>
+        <h3 class="text-lg font-medium text-gray-700">No items yet</h3>
+        <p class="text-gray-500 text-sm mt-1">Paste an Instagram URL in the menu bar to get started</p>
+        {% if search_query %}
+        <a href="/?{% if current_folder %}folder={{ current_folder }}{% endif %}"
+           class="inline-block mt-4 text-sm text-primary hover:underline">
+            Clear search and show all items
+        </a>
+        {% endif %}
+    </div>
+
+    <!-- Table View -->
+    <div id="view-table" class="hidden">
+        <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
+            <table class="w-full">
+                <thead>
+                    <tr class="border-b border-gray-200 bg-gray-50">
+                        <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide">Title</th>
+                        <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide w-32">Folder</th>
+                        <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide w-28">From</th>
+                        <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide w-24">Date</th>
+                        <th class="text-left px-4 py-3 text-xs font-semibold text-gray-500 uppercase tracking-wide w-40">Tags</th>
+                        <th class="px-4 py-3 w-24"></th>
+                    </tr>
+                </thead>
+                <tbody id="table-body" class="divide-y divide-gray-100"></tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Card View -->
+    <div id="view-card" class="hidden">
+        <div id="card-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+    </div>
+
+    <!-- Pagination -->
+    <div id="pagination" class="hidden flex justify-center mt-6 gap-2 items-center">
+        <button id="btn-prev" onclick="loadPage(-1)"
+            class="px-4 py-2 text-sm bg-white border border-gray-200 rounded-lg hover:bg-gray-50
+                   disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+            &larr; Previous
+        </button>
+        <span id="page-info" class="px-4 py-2 text-sm text-gray-600 font-medium"></span>
+        <button id="btn-next" onclick="loadPage(1)"
+            class="px-4 py-2 text-sm bg-white border border-gray-200 rounded-lg hover:bg-gray-50
+                   disabled:opacity-40 disabled:cursor-not-allowed transition-colors">
+            Next &rarr;
+        </button>
+    </div>
+</div>
+
+<!-- Delete modal -->
+<div id="delete-modal" class="hidden fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+    <div class="bg-white rounded-xl p-6 max-w-sm w-full mx-4 shadow-xl">
+        <h3 class="text-lg font-semibold text-gray-900 mb-2">Delete Item?</h3>
+        <p class="text-gray-600 text-sm mb-4">This will remove the item from your collection. This action cannot be undone.</p>
+        <div class="flex gap-3 justify-end">
+            <button onclick="closeDeleteModal()"
+                class="px-4 py-2 text-sm text-gray-600 hover:text-gray-900 rounded-lg hover:bg-gray-100 transition-colors">
+                Cancel
+            </button>
+            <button id="confirm-delete"
+                class="px-4 py-2 text-sm bg-red-500 text-white rounded-lg hover:bg-red-600 transition-colors font-medium">
+                Delete
+            </button>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+(function () {
+'use strict';
+
+var currentView   = localStorage.getItem('ia-view') || 'table';
+var currentPage   = 0;
+var PAGE_SIZE     = 50;
+var totalItems    = 0;
+var pendingDelete = null;
+
+var FOLDER_ICONS = {
+    ai_tools: '\u{1F916}', wishlist: '\u{1F6D2}', quotes: '\u{1F4AC}',
+    food: '\u{1F37D}\uFE0F', travel: '\u2708\uFE0F', custom: '\u{1F4E6}'
+};
+var FOLDER_LABELS = {
+    ai_tools: 'AI Tools', wishlist: 'Wishlist', quotes: 'Quotes',
+    food: 'Food', travel: 'Travel', custom: 'Custom'
+};
+
+// Values injected from Jinja (strings are JSON-encoded, null stays null)
+var CURRENT_FOLDER = {{ ('"' ~ current_folder ~ '"') | safe if current_folder else 'null' }};
+var SEARCH_QUERY   = {{ ('"' ~ (search_query or '') | replace('"', '\\"') ~ '"') | safe if search_query else 'null' }};
+
+// ---- Init ----------------------------------------------------------------
+
+document.addEventListener('DOMContentLoaded', function () {
+    setView(currentView, false);
+    loadItems();
+    document.getElementById('delete-modal').addEventListener('click', function (e) {
+        if (e.target === this) closeDeleteModal();
+    });
+});
+
+// ---- View toggle ---------------------------------------------------------
+
+function setView(view, save) {
+    if (save === undefined) save = true;
+    currentView = view;
+    if (save) localStorage.setItem('ia-view', view);
+    document.getElementById('view-table').classList.toggle('hidden', view !== 'table');
+    document.getElementById('view-card').classList.toggle('hidden', view !== 'card');
+    var active   = 'bg-white shadow text-primary';
+    var inactive = 'text-gray-600 hover:text-gray-900';
+    document.getElementById('btn-table').className =
+        'px-3 py-1.5 text-sm rounded-md transition-colors font-medium ' +
+        (view === 'table' ? active : inactive);
+    document.getElementById('btn-card').className =
+        'px-3 py-1.5 text-sm rounded-md transition-colors font-medium ' +
+        (view === 'card' ? active : inactive);
+}
+
+// ---- Data ----------------------------------------------------------------
+
+function loadItems() {
+    document.getElementById('loading').classList.remove('hidden');
+    document.getElementById('view-table').classList.add('hidden');
+    document.getElementById('view-card').classList.add('hidden');
+    document.getElementById('empty-state').classList.add('hidden');
+    document.getElementById('pagination').classList.add('hidden');
+
+    var params = new URLSearchParams({ limit: PAGE_SIZE, offset: currentPage * PAGE_SIZE });
+    if (CURRENT_FOLDER) params.set('folder', CURRENT_FOLDER);
+    if (SEARCH_QUERY)   params.set('search', SEARCH_QUERY);
+
+    fetch('/api/items?' + params.toString())
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            document.getElementById('loading').classList.add('hidden');
+            totalItems = data.total || 0;
+            document.getElementById('item-count').textContent =
+                totalItems + ' item' + (totalItems !== 1 ? 's' : '');
+
+            if (!data.items || data.items.length === 0) {
+                document.getElementById('empty-state').classList.remove('hidden');
+                return;
+            }
+            renderTableView(data.items);
+            renderCardView(data.items);
+            document.getElementById('view-table').classList.toggle('hidden', currentView !== 'table');
+            document.getElementById('view-card').classList.toggle('hidden', currentView !== 'card');
+            updatePagination(data.has_more);
+        })
+        .catch(function () {
+            document.getElementById('loading').classList.add('hidden');
+            showToast('Failed to load items', 'error');
+        });
+}
+
+// ---- DOM helpers ---------------------------------------------------------
+
+function txt(str) { return document.createTextNode(str || ''); }
+
+function el(tag, cls, textContent) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (textContent !== undefined) e.textContent = textContent;
+    return e;
+}
+
+function a(href, cls, textContent) {
+    var link = el('a', cls, textContent);
+    link.href = href;
+    return link;
+}
+
+function folderBadge(folderName) {
+    var span = el('span',
+        'inline-flex items-center gap-1 text-xs px-2 py-1 rounded-full folder-badge folder-' + (folderName || 'custom'));
+    span.textContent = (FOLDER_ICONS[folderName] || '\u{1F4C1}') + ' ' +
+                       (FOLDER_LABELS[folderName] || (folderName || '').replace(/_/g, ' '));
+    return span;
+}
+
+function tagPillsFragment(tags, limit) {
+    var frag = document.createDocumentFragment();
+    if (!tags) return frag;
+    tags.slice(0, limit || 3).forEach(function (t) {
+        frag.appendChild(el('span', 'tag-pill', t));
+    });
+    return frag;
+}
+
+function formatDate(dateStr) {
+    if (!dateStr) return '\u2014';
+    var date = new Date(dateStr);
+    var diff  = Date.now() - date;
+    if (diff < 86400000)  return 'Today';
+    if (diff < 172800000) return 'Yesterday';
+    return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+}
+
+// ---- Table view ----------------------------------------------------------
+
+function renderTableView(items) {
+    var tbody = document.getElementById('table-body');
+    tbody.textContent = '';   // clear safely
+
+    items.forEach(function (item) {
+        var tr = document.createElement('tr');
+        tr.className = 'hover:bg-gray-50 transition-colors group';
+
+        // Title cell
+        var tdTitle = el('td', 'px-4 py-3 max-w-xs');
+        var titleLink = a('/item/' + item.id,
+            'font-medium text-gray-900 hover:text-primary line-clamp-1 block',
+            item.title || 'Untitled');
+        tdTitle.appendChild(titleLink);
+        if (item.description) {
+            tdTitle.appendChild(el('p', 'text-xs text-gray-400 mt-0.5 line-clamp-1', item.description));
+        }
+
+        // Folder cell
+        var tdFolder = el('td', 'px-4 py-3');
+        tdFolder.appendChild(folderBadge(item.folder));
+
+        // Username cell
+        var tdUser = el('td', 'px-4 py-3 text-sm text-gray-500 max-w-xs truncate');
+        tdUser.textContent = item.username ? '@' + item.username : '\u2014';
+
+        // Date cell
+        var tdDate = el('td', 'px-4 py-3 text-sm text-gray-400 whitespace-nowrap',
+            formatDate(item.created_at));
+
+        // Tags cell
+        var tdTags = el('td', 'px-4 py-3');
+        var tagWrap = el('div', 'flex flex-wrap gap-1');
+        tagWrap.appendChild(tagPillsFragment(item.tags, 3));
+        tdTags.appendChild(tagWrap);
+
+        // Actions cell
+        var tdAct = el('td', 'px-4 py-3');
+        var actWrap = el('div', 'flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity');
+
+        var srcLink = a(item.source_url,
+            'p-1.5 hover:bg-gray-100 rounded text-gray-400 hover:text-gray-700 text-sm',
+            '\u2197');
+        srcLink.target = '_blank';
+        srcLink.rel = 'noopener noreferrer';
+        srcLink.title = 'Open source';
+
+        var viewLink = a('/item/' + item.id,
+            'p-1.5 hover:bg-gray-100 rounded text-gray-400 hover:text-gray-700 text-sm',
+            '\uD83D\uDC41');
+        viewLink.title = 'View details';
+
+        var delBtn = el('button',
+            'p-1.5 hover:bg-red-50 rounded text-gray-400 hover:text-red-500 text-sm',
+            '\uD83D\uDDD1');
+        delBtn.title = 'Delete';
+        (function (id) {
+            delBtn.addEventListener('click', function () { confirmDelete(id); });
+        }(item.id));
+
+        actWrap.appendChild(srcLink);
+        actWrap.appendChild(viewLink);
+        actWrap.appendChild(delBtn);
+        tdAct.appendChild(actWrap);
+
+        tr.appendChild(tdTitle);
+        tr.appendChild(tdFolder);
+        tr.appendChild(tdUser);
+        tr.appendChild(tdDate);
+        tr.appendChild(tdTags);
+        tr.appendChild(tdAct);
+        tbody.appendChild(tr);
+    });
+}
+
+// ---- Card view -----------------------------------------------------------
+
+function renderCardView(items) {
+    var grid = document.getElementById('card-grid');
+    grid.textContent = '';  // clear safely
+
+    items.forEach(function (item) {
+        // Outer card
+        var card = el('div',
+            'bg-white rounded-xl border border-gray-200 overflow-hidden hover:shadow-md transition-shadow group flex flex-col');
+
+        // Clickable body
+        var cardBody = a('/item/' + item.id, 'block p-4 flex-1');
+
+        // Top row: badge + date
+        var topRow = el('div', 'flex items-start justify-between gap-2 mb-2');
+        topRow.appendChild(folderBadge(item.folder));
+        topRow.appendChild(el('span', 'text-xs text-gray-400 whitespace-nowrap', formatDate(item.created_at)));
+        cardBody.appendChild(topRow);
+
+        cardBody.appendChild(el('h3', 'font-semibold text-gray-900 line-clamp-2', item.title || 'Untitled'));
+        if (item.description) {
+            cardBody.appendChild(el('p', 'text-sm text-gray-500 line-clamp-2 mt-1', item.description));
+        }
+        if (item.username) {
+            cardBody.appendChild(el('p', 'text-xs text-gray-400 mt-2', '@' + item.username));
+        }
+
+        var tagWrap = el('div', 'flex flex-wrap gap-1 mt-3');
+        tagWrap.appendChild(tagPillsFragment(item.tags, 4));
+        cardBody.appendChild(tagWrap);
+
+        card.appendChild(cardBody);
+
+        // Hover footer
+        var footer = el('div',
+            'px-4 pb-3 pt-1 flex items-center gap-2 border-t border-gray-50 opacity-0 group-hover:opacity-100 transition-opacity');
+
+        var srcLink = a(item.source_url, 'text-xs text-gray-400 hover:text-primary transition-colors',
+            '\u2197 Source');
+        srcLink.target = '_blank';
+        srcLink.rel = 'noopener noreferrer';
+
+        var delBtn = el('button', 'text-xs text-gray-400 hover:text-red-500 ml-auto transition-colors', 'Delete');
+        (function (id) {
+            delBtn.addEventListener('click', function (e) { e.preventDefault(); confirmDelete(id); });
+        }(item.id));
+
+        footer.appendChild(srcLink);
+        footer.appendChild(delBtn);
+        card.appendChild(footer);
+
+        grid.appendChild(card);
+    });
+}
+
+// ---- Pagination ----------------------------------------------------------
+
+function updatePagination(hasMore) {
+    var pag     = document.getElementById('pagination');
+    var hasPrev = currentPage > 0;
+    if (!hasPrev && !hasMore) { pag.classList.add('hidden'); return; }
+    pag.classList.remove('hidden');
+    document.getElementById('btn-prev').disabled = !hasPrev;
+    document.getElementById('btn-next').disabled = !hasMore;
+    var totalPages = Math.ceil(totalItems / PAGE_SIZE);
+    document.getElementById('page-info').textContent =
+        'Page ' + (currentPage + 1) + ' of ' + totalPages;
+}
+
+function loadPage(dir) {
+    currentPage = Math.max(0, currentPage + dir);
+    loadItems();
+    window.scrollTo(0, 0);
+}
+
+// ---- Delete --------------------------------------------------------------
+
+function confirmDelete(id) {
+    pendingDelete = id;
+    document.getElementById('delete-modal').classList.remove('hidden');
+    document.getElementById('confirm-delete').onclick = function () { doDelete(id); };
+}
+
+function closeDeleteModal() {
+    document.getElementById('delete-modal').classList.add('hidden');
+    pendingDelete = null;
+}
+
+function doDelete(id) {
+    closeDeleteModal();
+    fetch('/api/items/' + id, { method: 'DELETE' })
+        .then(function (r) { return r.json(); })
+        .then(function (data) {
+            if (data.success) { showToast('Item deleted', 'success'); loadItems(); }
+            else { showToast('Delete failed', 'error'); }
+        })
+        .catch(function () { showToast('Failed to delete item', 'error'); });
+}
+
+// Expose to inline onclick attributes
+window.setView          = setView;
+window.loadPage         = loadPage;
+window.confirmDelete    = confirmDelete;
+window.closeDeleteModal = closeDeleteModal;
+
+}());
+</script>
+{% endblock %}
