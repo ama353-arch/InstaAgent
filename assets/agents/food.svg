@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Gradient circle background -->
+  <circle cx="24" cy="24" r="24" fill="url(#grad)"/>
+
+  <!-- Fork (left, centered around x=19) -->
+  <!-- Three tines at top -->
+  <line x1="16" y1="13" x2="16" y2="20" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="19" y1="13" x2="19" y2="20" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+  <line x1="22" y1="13" x2="22" y2="20" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Tine connector bar -->
+  <line x1="16" y1="20" x2="22" y2="20" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+  <!-- Fork handle -->
+  <line x1="19" y1="20" x2="19" y2="37" stroke="white" stroke-width="2.5" stroke-linecap="round"/>
+
+  <!-- Knife (right, centered around x=29) -->
+  <!-- Blade: straight left edge, curved right edge -->
+  <path
+    d="M 29 13
+       L 29 37"
+    stroke="white"
+    stroke-width="2.5"
+    stroke-linecap="round"
+    fill="none"
+  />
+  <!-- Curved blade edge on right side -->
+  <path
+    d="M 29 13
+       Q 33 18 29 26"
+    stroke="white"
+    stroke-width="2.5"
+    stroke-linecap="round"
+    fill="none"
+  />
+</svg>

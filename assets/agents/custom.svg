@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Gradient circle background -->
+  <circle cx="24" cy="24" r="24" fill="url(#grad)"/>
+
+  <!--
+    Puzzle piece path:
+    Start at top-left (13, 17), go right along top with a concave notch,
+    continue to top-right (35, 17), go down right side with a convex bump,
+    continue to bottom-right (35, 35), go left along bottom with a convex bump,
+    back to bottom-left (13, 35), go up left side (straight), close.
+
+    Concave notch on top (inward): at x=24, dip down
+    Convex bump on right side (outward): at y=26, bulge right
+    Convex bump on bottom (outward): at x=24, bulge down
+  -->
+  <path
+    d="M 13 17
+       L 20 17
+       Q 21 17 21 18
+       Q 21 22 24 22
+       Q 27 22 27 18
+       Q 27 17 28 17
+       L 35 17
+       L 35 24
+       Q 35 25 36 25
+       Q 40 25 40 28
+       Q 40 31 36 31
+       Q 35 31 35 32
+       L 35 35
+       L 28 35
+       Q 27 35 27 36
+       Q 27 40 24 40
+       Q 21 40 21 36
+       Q 21 35 20 35
+       L 13 35
+       Z"
+    fill="white"
+  />
+</svg>

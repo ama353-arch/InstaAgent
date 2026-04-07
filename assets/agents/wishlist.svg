@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Gradient circle background -->
+  <circle cx="24" cy="24" r="24" fill="url(#grad)"/>
+
+  <!-- Shopping bag body: trapezoid with rounded bottom corners -->
+  <path
+    d="M 15 21
+       L 16.5 36
+       Q 16.5 37.5 18 37.5
+       L 30 37.5
+       Q 31.5 37.5 31.5 36
+       L 33 21
+       Z"
+    fill="white"
+  />
+
+  <!-- Bag handles: arc at the top -->
+  <path
+    d="M 19 21
+       Q 19 14.5 24 14.5
+       Q 29 14.5 29 21"
+    fill="none"
+    stroke="white"
+    stroke-width="2.2"
+    stroke-linecap="round"
+  />
+
+  <!-- 5-pointed star centered in lower half of bag (~cx=24, cy=30) -->
+  <polygon
+    points="24,26.5 25.2,29.8 28.7,29.8 25.9,31.8 27.1,35.1 24,33.1 20.9,35.1 22.1,31.8 19.3,29.8 22.8,29.8"
+    fill="url(#grad)"
+  />
+</svg>

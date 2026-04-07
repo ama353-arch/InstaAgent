@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="grad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8B5CF6"/>
+      <stop offset="100%" stop-color="#3B82F6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Gradient circle background -->
+  <circle cx="24" cy="24" r="24" fill="url(#grad)"/>
+
+  <!--
+    Gear: center circle r=6, with 8 rectangular teeth evenly spaced (45deg apart).
+    Each tooth is a rounded rect rotated around center (24,24).
+    Tooth dimensions: 4 wide x 5 tall, outer edge at r=15 from center.
+    Tooth center at r=12.5 from center (so rect y from -14 to -10, x from -2 to 2).
+  -->
+  <g fill="white">
+    <!-- Center hub -->
+    <circle cx="24" cy="24" r="6"/>
+
+    <!-- 8 teeth at 0, 45, 90, 135, 180, 225, 270, 315 degrees -->
+    <!-- Tooth at 0deg (top) -->
+    <rect x="22" y="10" width="4" height="6" rx="1" transform="rotate(0 24 24)"/>
+    <!-- Tooth at 45deg -->
+    <rect x="22" y="10" width="4" height="6" rx="1" transform="rotate(45 24 24)"/>
+    <!-- Tooth at 90deg -->
+    <rect x="22" y="10" width="4" height="6" rx="1" transform="rotate(90 24 24)"/>
+    <!-- Tooth at 135deg -->
+    <rect x="22" y="10" width="4" height="6" rx="1" transform="rotate(135 24 24)"/>
+    <!-- Tooth at 180deg -->
+    <rect x="22" y="10" width="4" height="6" rx="1" transform="rotate(180 24 24)"/>
+    <!-- Tooth at 225deg -->
+    <rect x="22" y="10" width="4" height="6" rx="1" transform="rotate(225 24 24)"/>
+    <!-- Tooth at 270deg -->
+    <rect x="22" y="10" width="4" height="6" rx="1" transform="rotate(270 24 24)"/>
+    <!-- Tooth at 315deg -->
+    <rect x="22" y="10" width="4" height="6" rx="1" transform="rotate(315 24 24)"/>
+
+    <!-- Gear body ring connecting teeth to hub -->
+    <circle cx="24" cy="24" r="11" fill="white"/>
+    <!-- Cut out center to create ring effect, restore hub -->
+    <circle cx="24" cy="24" r="7.5" fill="url(#grad)"/>
+    <circle cx="24" cy="24" r="5" fill="white"/>
+    <!-- Inner hole -->
+    <circle cx="24" cy="24" r="3" fill="url(#grad)"/>
+  </g>
+</svg>
