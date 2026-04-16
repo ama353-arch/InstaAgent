@@ -334,35 +334,32 @@ class InstaAgentApp(rumps.App):
     @rumps.clicked("📋 Paste Instagram URL")
     def paste_url(self, sender: rumps.MenuItem) -> None:
         if self._processing:
-            rumps.alert(title="Already Processing", message="Please wait for the current item to finish.")
+            rumps.notification(
+                "InstaAgent", "Already Processing",
+                "Please wait for the current item to finish.", sound=False,
+            )
             return
 
-        clipboard = self._read_clipboard()
-        window = rumps.Window(
-            message="Enter an Instagram URL to process:",
-            title="InstaAgent — Paste URL",
-            default_text=clipboard if "instagram.com" in clipboard else "",
-            ok="Process",
-            cancel="Cancel",
-            dimensions=(420, 28),
-        )
-        response = window.run()
-        if response.clicked != 1:
-            return
-
-        url = response.text.strip()
+        url = self._read_clipboard().strip()
         if not url:
+            rumps.notification(
+                "InstaAgent", "Clipboard Empty",
+                "Copy an Instagram URL first, then click Paste URL.", sound=False,
+            )
             return
 
         if not self._is_instagram_url(url):
-            rumps.alert(
-                title="Invalid URL",
-                message=f"'{url}' doesn't look like an Instagram URL.\nPlease enter a URL containing instagram.com",
+            rumps.notification(
+                "InstaAgent", "Not an Instagram URL",
+                f"Clipboard: {url[:80]}", sound=False,
             )
             return
 
         if self.db.item_exists(url):
-            rumps.alert(title="Already Saved", message="This Instagram post is already in your collection.")
+            rumps.notification(
+                "InstaAgent", "Already Saved",
+                "This post is already in your collection.", sound=False,
+            )
             return
 
         self._processing = True
@@ -635,26 +632,13 @@ class InstaAgentApp(rumps.App):
         self._auto_install_item.title = f"Auto-install AI Tools: {status}"
 
     def show_about(self, sender: rumps.MenuItem) -> None:
-        stats   = self._safe_get_stats()
-        total   = stats.get("total", 0)
-        by_folder = stats.get("by_folder", {})
-
-        agent_lines = []
-        for d in self.db.get_agent_definitions():
-            count = by_folder.get(d["slug"], 0)
-            agent_lines.append(f"  {d['icon_emoji']} {d['name']}: {count}")
-
-        rumps.alert(
-            title="About InstaAgent",
-            message=(
-                "InstaAgent  v0.2.0\n\n"
-                "Paste an Instagram URL → AI analysis → Smart agents\n\n"
-                f"Items saved: {total}\n"
-                + "\n".join(agent_lines) + "\n\n"
-                f"Web Dashboard: http://localhost:{self.config.web_port}\n"
-                "Config: ~/.instaagent/config.yaml\n\n"
-                "MIT License — Open Source"
-            ),
+        stats = self._safe_get_stats()
+        total = stats.get("total", 0)
+        rumps.notification(
+            "InstaAgent v0.2.0",
+            f"{total} item{'s' if total != 1 else ''} saved",
+            f"Dashboard: http://localhost:{self.config.web_port}",
+            sound=False,
         )
 
     # ------------------------------------------------------------------

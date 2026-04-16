@@ -104,3 +104,12 @@ dmypy.json
 
 # Ruff / Black
 .ruff_cache/
+
+# Claude Code internal
+.claude/
+
+# Swift / Xcode build artifacts
+InstaAgentApp/.build/
+InstaAgentApp/InstaAgentApp.app/
+*.xcworkspace
+DerivedData/
